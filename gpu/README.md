@@ -4,8 +4,8 @@ The separate [final Colab notebook](https://colab.research.google.com/github/mic
 
 ## Final repeated-split run
 
-`Colab_Final_Training.ipynb` schedules 20 fits, five epochs each, across five pair
-splits, two initialization seeds and two model configurations. Use one GPU runtime
+`Colab_Final_Training.ipynb` schedules 10 fits, five epochs each, across five pair
+splits and two model configurations at seed 17. Use one GPU runtime
 at a time. It stores each fit, the pinned code and data manifest, and the shared
 20-hour session ledger in `MyDrive/ML4FG_GPU/final_full_cell_20h`. Checkpoints
 include model, optimizer, scheduler, precision scaler, random state and batch offset.
@@ -15,10 +15,11 @@ start after the prior reservation expires. Setup, training and matched result
 verification are included in each session. Colab GPU access may expire early.
 
 The launcher reuses the two completed interim fits only when their files and full
-protocol match the prepared run. It times the GPU before training and completes
-seed 17 across all splits before seed 29. After a clean session end, it independently
+protocol match the prepared run. It times the GPU before training and stops after the
+five matched seed-17 splits. After a clean session end, it independently
 recomputes primary errors from saved predictions and writes coverage and paired
 summaries for completed matched blocks, including results without split 101.
+See the [Compute Engine runbook](../gcp/README.md) to continue on a detached GPU VM.
 
 ## Interim notebook
 

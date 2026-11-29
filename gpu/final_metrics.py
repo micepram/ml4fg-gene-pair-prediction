@@ -38,14 +38,17 @@ def verify_fit(folder, expected, means, index, top):
     return primary.reset_index()
 
 
-def summarize(output, cache):
+def summarize(output, cache, seed17_only=False):
     manifest = read(output / 'protocol.json')
+    scope = output / 'execution_scope.json'
+    seed17_only = seed17_only or (scope.is_file() and read(scope)['seed17_only'])
+    planned = jobs(seed17_only)
     splits = {s['seed']: s['test'] for s in read(cache / 'splits.json')}
     with np.load(cache / 'profiles.npz', allow_pickle=False) as profiles:
         means, top = profiles['means'], profiles['top1000']
         index = {name: i for i, name in enumerate(profiles['conditions'].tolist())}
     fits, metrics = [], []
-    for job in jobs():
+    for job in planned:
         split, seed, prior, aggregation = job
         folder = find_fit(output, manifest, job)
         if folder is None:
@@ -57,7 +60,7 @@ def summarize(output, cache):
         metrics.append(frame.assign(split=split, seed=seed, method=method))
     counts = pd.DataFrame(fits).groupby(['split', 'seed']).size() if fits else pd.Series(dtype=int)
     matched = set(counts[counts.eq(2)].index)
-    atomic_json(dict(completed=len(fits), planned=len(jobs()),
+    atomic_json(dict(completed=len(fits), planned=len(planned),
                      matched=[list(pair) for pair in sorted(matched)], fits=fits), output / 'final_coverage.json')
     if not matched:
         print('No completed matched blocks yet.', flush=True)
@@ -83,7 +86,7 @@ def summarize(output, cache):
                                 ci_low=low, ci_high=high, fraction_better=np.mean(differences > 0)))
     summary = pd.DataFrame(summary)
     summary.to_csv(output / 'final_summary.csv', index=False)
-    print(f'{len(fits)}/{len(jobs())} fits verified, {len(matched)} matched split/seed blocks:', flush=True)
+    print(f'{len(fits)}/{len(planned)} fits verified, {len(matched)} matched split/seed blocks:', flush=True)
     print(summary.to_string(index=False), flush=True)
 
 
@@ -91,5 +94,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--cache', type=Path, required=True)
+    parser.add_argument('--seed17-only', action='store_true')
     args = parser.parse_args()
-    summarize(args.output, args.cache)
+    summarize(args.output, args.cache, args.seed17_only)

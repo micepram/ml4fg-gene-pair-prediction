@@ -25,14 +25,16 @@ SETTINGS = dict(hidden=64, epochs=EPOCHS, batch_size=32, amp='fp16', lr=.001,
 SNAPSHOT = ('graphs.npz', 'graphs.json', 'profiles.npz', 'splits.json', 'top20.npy',
             'depmap.npz', 'depmap.json')
 FIT_FILES = ('run.json', 'result.json', 'history.csv', 'predictions.npz', 'pair_metrics.csv')
+CONTROL_SOURCES = {'run_final.py', 'final_metrics.py'}
 
 
 def read(path):
     return json.loads(path.read_text())
 
 
-def jobs():
-    return [(split, seed, prior, aggregation) for seed in SEEDS for split in SPLITS
+def jobs(seed17_only=False):
+    seeds = [17] if seed17_only else SEEDS
+    return [(split, seed, prior, aggregation) for seed in seeds for split in SPLITS
             for prior, aggregation in CONFIGURATIONS]
 
 
@@ -80,6 +82,14 @@ def copy_verified(source, destination, expected):
         raise ValueError(f'Missing or changed input: {source}')
 
 
+def training_protocol(manifest):
+    """Permit launcher and reporting revisions while pinning all scientific inputs."""
+    protocol = {key: value for key, value in manifest.items() if key != 'commit'}
+    protocol['source_hashes'] = {name: digest for name, digest in manifest['source_hashes'].items()
+                                 if name not in CONTROL_SOURCES}
+    return protocol
+
+
 def lock_inputs(cache, output, saved):
     hashes = {name: sha256(cache / name) for name in SNAPSHOT}
     code = provenance()
@@ -87,15 +97,15 @@ def lock_inputs(cache, output, saved):
                     upstream_commit=code['upstream_commit'], input_hashes=hashes,
                     raw_sha256=read(cache / 'cells.json')['raw_sha256'],
                     jobs=[list(job) for job in jobs()], settings=SETTINGS)
-    if saved is not None and saved != manifest:
-        raise ValueError('Run protocol or prepared inputs changed. Resume with the pinned commit and inputs.')
+    if saved is not None and training_protocol(saved) != training_protocol(manifest):
+        raise ValueError('Training code or prepared inputs changed. Resume with the pinned training protocol.')
     directory = output / 'inputs'
     directory.mkdir(exist_ok=True)
     for name, digest in hashes.items():
         copy_verified(cache / name, directory / name, digest)
     if saved is None:
         atomic_json(manifest, output / 'protocol.json')
-    return manifest
+    return saved if saved is not None else manifest
 
 
 def expected_config(manifest, job, profile):
@@ -167,12 +177,27 @@ def require(arguments, deadline, grace=30):
         raise RuntimeError(f'{arguments[1]} did not complete (exit {code}). Saved checkpoints are retained.')
 
 
+def report(args, cache, deadline):
+    command = ['-m', 'gpu.final_metrics', '--output', str(args.output), '--cache', str(cache)]
+    if args.seed17_only:
+        command.append('--seed17-only')
+    require(command, deadline, grace=5)
+
+
 def run(args, deadline):
     output, cache = args.output, args.cache
     protocol_path = output / 'protocol.json'
     saved = read(protocol_path) if protocol_path.exists() else None
+    selected = jobs(args.seed17_only)
     if args.install:
         require(['-m', 'pip', 'install', '-q', '-r', 'gpu/requirements-colab.txt'], deadline - EXPORT_RESERVE)
+    if saved is not None and all(find_fit(output, saved, job) is not None for job in selected):
+        snapshot = output / 'inputs'
+        for name in ('profiles.npz', 'splits.json'):
+            if sha256(snapshot / name) != saved['input_hashes'][name]:
+                raise ValueError(f'Changed scoring input: {name}')
+        report(args, snapshot, deadline)
+        return
     cache.mkdir(parents=True, exist_ok=True)
     if saved is not None:
         for name, digest in saved['input_hashes'].items():
@@ -182,7 +207,7 @@ def run(args, deadline):
     manifest = lock_inputs(cache, output, saved)
     if args.interim and all(not (output / fit_name(job)).exists() for job in jobs()[:2]):
         import_interim(output, args.interim, manifest)
-    pending = [job for job in jobs() if find_fit(output, manifest, job) is None]
+    pending = [job for job in selected if find_fit(output, manifest, job) is None]
     if pending:
         benchmark = output / 'session_benchmark.json'
         require(['-m', 'gpu.benchmark', '--cache', str(cache), '--output', str(benchmark),
@@ -190,7 +215,7 @@ def run(args, deadline):
                 min(time.time() + 300, deadline - EXPORT_RESERVE), grace=15)
         timings = read(benchmark)
         minutes = sum(r['seconds_per_step'] for r in timings['models']) * timings['steps_per_epoch'] * EPOCHS / 120
-        print(f'{len(pending)} of {len(jobs())} fits remain. Estimated {minutes:.0f} min per fit '
+        print(f'{len(pending)} of {len(selected)} fits remain. Estimated {minutes:.0f} min per fit '
               f'on {timings["device"]}; completed matched splits are scored at each stop.', flush=True)
     for job in pending:
         split, seed, prior, aggregation = job
@@ -213,7 +238,7 @@ def run(args, deadline):
         if code or not completed(folder, expected_config(manifest, job, 'upstream')):
             raise RuntimeError(f'{folder.name} did not produce a valid completed fit (exit {code}).')
     if deadline - time.time() > 5:
-        require(['-m', 'gpu.final_metrics', '--output', str(output), '--cache', str(cache)], deadline, grace=5)
+        report(args, cache, deadline)
 
 
 def main():
@@ -222,6 +247,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--interim', type=Path, help='Optional read-only folder with archived interim fits')
     parser.add_argument('--session-hours', type=float, default=10.)
+    parser.add_argument('--seed17-only', action='store_true', help='Stop after the ten seed-17 fits')
     parser.add_argument('--install', action='store_true', help='Install Colab dependencies inside the timed session')
     args = parser.parse_args()
     if not .25 <= args.session_hours <= 11:
@@ -242,6 +268,12 @@ def main():
         signal.signal(signal.SIGTERM, stop)
         os.environ['PYTHONUNBUFFERED'] = '1'
         try:
+            scope = args.output / 'execution_scope.json'
+            if args.seed17_only and not scope.exists():
+                atomic_json(dict(seed17_only=True, planned_fits=10, set_epoch=time.time(),
+                                 control_commit=provenance()['commit']), scope)
+            if scope.exists():
+                args.seed17_only = read(scope)['seed17_only']
             run(args, session['deadline'] - 60)
         finally:
             settle(ledger, session, time.time())

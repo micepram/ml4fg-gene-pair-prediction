@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gpu.run_final import TOTAL_SECONDS, fit_name, jobs, read, reserve, settle
+from gpu.run_final import TOTAL_SECONDS, fit_name, jobs, read, reserve, settle, training_protocol
 
 
 class FinalRunTests(unittest.TestCase):
@@ -14,6 +14,20 @@ class FinalRunTests(unittest.TestCase):
         for a, b in zip(schedule[::2], schedule[1::2]):
             self.assertEqual(a[:2], b[:2])
             self.assertEqual({a[2:], b[2:]}, {('native', 'sum'), ('depmap', 'attention')})
+
+    def test_reduced_schedule_matches_the_original_first_ten_fits(self):
+        self.assertEqual(jobs(seed17_only=True), jobs()[:10])
+        self.assertEqual(len(jobs(seed17_only=True)), 10)
+
+    def test_launcher_updates_can_resume_but_training_changes_cannot(self):
+        old = dict(commit='original', source_hashes={'run_final.py': 'old', 'final_metrics.py': 'old',
+                                                     'train.py': 'original', 'model.py': 'original'},
+                   input_hashes={'graphs.npz': 'original'})
+        new = dict(old, commit='reduced', source_hashes={**old['source_hashes'], 'run_final.py': 'new',
+                                                         'final_metrics.py': 'new'})
+        self.assertEqual(training_protocol(old), training_protocol(new))
+        new['source_hashes']['train.py'] = 'changed'
+        self.assertNotEqual(training_protocol(old), training_protocol(new))
 
     def test_clean_stop_releases_unused_reserved_time(self):
         with tempfile.TemporaryDirectory() as folder:
