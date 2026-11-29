@@ -1,5 +1,27 @@
 # Full-cell training within three hours
 
+The separate [final Colab notebook](https://colab.research.google.com/github/micepram/ml4fg-gene-pair-prediction/blob/codex/colab-final-run/Colab_Final_Training.ipynb) runs the repeated-split comparison described below. The three-hour notebook is the interim record.
+
+## Final repeated-split run
+
+`Colab_Final_Training.ipynb` schedules 20 fits, five epochs each, across five pair
+splits, two initialization seeds and two model configurations. Use one GPU runtime
+at a time. It stores each fit, the pinned code and data manifest, and the shared
+20-hour session ledger in `MyDrive/ML4FG_GPU/final_full_cell_20h`. Checkpoints
+include model, optimizer, scheduler, precision scaler, random state and batch offset.
+Resume using the same notebook and folder. A planned stop releases any unused
+time. If a VM vanishes, its reservation remains charged and the next session can
+start after the prior reservation expires. Setup, training and matched result
+verification are included in each session. Colab GPU access may expire early.
+
+The launcher reuses the two completed interim fits only when their files and full
+protocol match the prepared run. It times the GPU before training and completes
+seed 17 across all splits before seed 29. After a clean session end, it independently
+recomputes primary errors from saved predictions and writes coverage and paired
+summaries for completed matched blocks, including results without split 101.
+
+## Interim notebook
+
 [Open the training notebook in Colab](https://colab.research.google.com/github/micepram/ml4fg-gene-pair-prediction/blob/main/Colab_Training.ipynb).
 Use a CUDA GPU and run the cells in order. The current stage replaces the previous
 70-fit default with **two matched models and a three-hour combined allowance**.

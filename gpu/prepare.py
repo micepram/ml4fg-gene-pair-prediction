@@ -13,6 +13,7 @@ import time
 import urllib.request
 import urllib.error
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import anndata as ad
 import numpy as np
@@ -83,6 +84,15 @@ def download(path, url, md5=None):
         raise ValueError(f'Public resource checksum mismatch: {path}')
     return dict(name=path.name, url=chosen_url, canonical_url=url,
                 bytes=path.stat().st_size, sha256=digest)
+
+
+def download_inputs(raw, sources, workers):
+    """Fetch independent files concurrently and keep manifest order fixed."""
+    if len({name for name, _, _ in sources}) != len(sources):
+        raise ValueError('Input downloads must have distinct destinations')
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = [pool.submit(download, raw / name, url, md5) for name, url, md5 in sources]
+        return [task.result() for task in pending]
 
 
 def prepare_cells(cache):
@@ -299,14 +309,21 @@ def main():
     parser.add_argument('--cache', type=Path, default=ROOT / 'gpu/cache')
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     parser.add_argument('--priors', nargs='+', choices=['depmap', 'genept'], default=['depmap'])
+    parser.add_argument('--download-workers', type=int, default=3,
+                        help='Concurrent input downloads. Use 1 for serial downloads.')
     args = parser.parse_args()
+    if args.download_workers < 1:
+        parser.error('--download-workers must be positive')
     torch.set_num_threads(4)
     args.cache.mkdir(parents=True, exist_ok=True)
     raw = INTERIM / 'data/raw'
     raw.mkdir(parents=True, exist_ok=True)
     primary = json.loads((INTERIM / 'results/source_manifest.json').read_text())
-    records = [download(raw / r['name'], r['url']) for r in primary
+    sources = [(r['name'], r['url'], None) for r in primary
                if r['name'] != 'GenePT_embeddings_v2.zip' or 'genept' in args.priors]
+    sources.extend((name, url, md5) for name, (url, md5) in EXTRA_SOURCES.items()
+                   if 'DepMap' not in name or 'depmap' in args.priors)
+    records = download_inputs(raw, sources, args.download_workers)
     h5 = raw / 'norman.h5ad'
     with zipfile.ZipFile(raw / 'norman_scfoundation.zip') as z:
         member = next(n for n in z.namelist() if n.endswith('.h5ad'))
@@ -317,8 +334,6 @@ def main():
                 shutil.copyfileobj(src, dst, 1024 * 1024)
             temp.replace(h5)
     prepare_profiles(args.cache)
-    records += [download(raw / name, url, md5) for name, (url, md5) in EXTRA_SOURCES.items()
-                if 'DepMap' not in name or 'depmap' in args.priors]
     atomic_json(records, args.cache / 'source_manifest.json')
     profiles = prepare_cells(args.cache)
     names = prepare_graphs(args.cache, profiles, args.device)
