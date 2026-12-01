@@ -1,8 +1,10 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from gpu.run_final import TOTAL_SECONDS, fit_name, jobs, read, reserve, settle, training_protocol
+from gpu.common import atomic_json
+from gpu.run_final import LAST_FIT_SECONDS, TOTAL_SECONDS, fit_name, jobs, last_fit_ledger, read, reserve, settle, training_protocol
 
 
 class FinalRunTests(unittest.TestCase):
@@ -47,3 +49,28 @@ class FinalRunTests(unittest.TestCase):
             last = reserve(ledger, TOTAL_SECONDS, first['deadline'])
             self.assertEqual(last['reserved_seconds'], 36000)
             self.assertIsNone(reserve(ledger, 36000, last['deadline']))
+
+    def test_extra_hour_only_allows_the_existing_last_fit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            original = output / 'session_budget.json'
+            reserve(original, TOTAL_SECONDS, 100)
+            old_budget = original.read_bytes()
+            now = 100 + TOTAL_SECONDS
+            atomic_json({}, output / 'protocol.json')
+            last_job = jobs(seed17_only=True)[-1]
+            final = output / fit_name(last_job)
+            final.mkdir()
+            with patch('gpu.run_final.find_fit', side_effect=lambda _, __, job: None if job == last_job else output):
+                with self.assertRaisesRegex(ValueError, 'existing final fit checkpoint'):
+                    last_fit_ledger(output, now)
+                for name in ('latest.pt', 'best.pt'):
+                    (final / name).touch()
+                extra = last_fit_ledger(output, now)
+            with patch('gpu.run_final.find_fit', return_value=None):
+                with self.assertRaisesRegex(ValueError, 'nine preceding fits'):
+                    last_fit_ledger(output, now)
+            first = reserve(extra, TOTAL_SECONDS, now, LAST_FIT_SECONDS)
+            self.assertEqual(first['reserved_seconds'], LAST_FIT_SECONDS)
+            self.assertIsNone(reserve(extra, LAST_FIT_SECONDS, first['deadline'], LAST_FIT_SECONDS))
+            self.assertEqual(original.read_bytes(), old_budget)

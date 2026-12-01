@@ -17,6 +17,7 @@ from .common import ROOT, atomic_json, provenance, sha256
 from .run_suite import CONFIGURATIONS, SEEDS, SPLITS
 
 TOTAL_SECONDS = 20 * 3600
+LAST_FIT_SECONDS = 3600
 EPOCHS = 5
 EXPORT_RESERVE = 240
 SETTINGS = dict(hidden=64, epochs=EPOCHS, batch_size=32, amp='fp16', lr=.001,
@@ -43,15 +44,19 @@ def fit_name(job, profile='upstream'):
     return f'{profile}_{prior}_{agg}_split{split}_seed{seed}'
 
 
-def reserve(path, requested, now):
-    ledger = read(path) if path.exists() else {'limit_seconds': TOTAL_SECONDS, 'sessions': []}
-    if ledger['limit_seconds'] != TOTAL_SECONDS:
+def budget_available(ledger, now, limit_seconds):
+    if ledger['limit_seconds'] != limit_seconds:
         raise ValueError('The saved experiment has a different total allowance')
     for session in ledger['sessions']:
         if 'charged_seconds' not in session and session['deadline'] > now:
             raise RuntimeError('The previous session still holds time. Stop it cleanly or wait for its saved deadline.')
     used = sum(s.get('charged_seconds', s['reserved_seconds']) for s in ledger['sessions'])
-    granted = min(requested, max(0., TOTAL_SECONDS - used))
+    return max(0., limit_seconds - used)
+
+
+def reserve(path, requested, now, limit_seconds=TOTAL_SECONDS):
+    ledger = read(path) if path.exists() else {'limit_seconds': limit_seconds, 'sessions': []}
+    granted = min(requested, budget_available(ledger, now, limit_seconds))
     if granted <= EXPORT_RESERVE:
         return None
     session = dict(start=now, deadline=now + granted, reserved_seconds=granted)
@@ -167,6 +172,22 @@ def find_fit(output, manifest, job):
     return None
 
 
+def last_fit_ledger(output, now):
+    ledger = read(output / 'session_budget.json')
+    if budget_available(ledger, now, TOTAL_SECONDS) > EXPORT_RESERVE:
+        raise ValueError('Use the remaining time in the original shared budget first.')
+    manifest = read(output / 'protocol.json')
+    schedule = jobs(seed17_only=True)
+    if any(find_fit(output, manifest, job) is None for job in schedule[:-1]):
+        raise ValueError('The extra hour requires all nine preceding fits to be complete.')
+    final_job = schedule[-1]
+    if find_fit(output, manifest, final_job) is None:
+        final = output / fit_name(final_job)
+        if not all((final / name).is_file() for name in ('latest.pt', 'best.pt')):
+            raise ValueError('The extra hour requires the existing final fit checkpoint.')
+    return output / 'last_fit_budget.json'
+
+
 def launch(arguments, deadline, grace=30):
     return run_capped([sys.executable, '-u', *arguments], deadline, grace=grace, cwd=ROOT)
 
@@ -208,6 +229,8 @@ def run(args, deadline):
     if args.interim and all(not (output / fit_name(job)).exists() for job in jobs()[:2]):
         import_interim(output, args.interim, manifest)
     pending = [job for job in selected if find_fit(output, manifest, job) is None]
+    if args.finish_last_fit and pending and pending != selected[-1:]:
+        raise ValueError('Only the final seed-17 fit can use the extra hour.')
     if pending:
         benchmark = output / 'session_benchmark.json'
         require(['-m', 'gpu.benchmark', '--cache', str(cache), '--output', str(benchmark),
@@ -248,6 +271,8 @@ def main():
     parser.add_argument('--interim', type=Path, help='Optional read-only folder with archived interim fits')
     parser.add_argument('--session-hours', type=float, default=10.)
     parser.add_argument('--seed17-only', action='store_true', help='Stop after the ten seed-17 fits')
+    parser.add_argument('--finish-last-fit', action='store_true',
+                        help='Opt into one extra hour to finish the existing last seed-17 fit')
     parser.add_argument('--install', action='store_true', help='Install Colab dependencies inside the timed session')
     args = parser.parse_args()
     if not .25 <= args.session_hours <= 11:
@@ -256,11 +281,18 @@ def main():
     name = hashlib.sha256(str(args.output.resolve()).encode()).hexdigest()
     with (Path(tempfile.gettempdir()) / f'ml4fg-final-{name}.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        ledger = args.output / 'session_budget.json'
-        session = reserve(ledger, args.session_hours * 3600, time.time())
+        now = time.time()
+        if args.finish_last_fit:
+            ledger = last_fit_ledger(args.output, now)
+            session = reserve(ledger, LAST_FIT_SECONDS, now, LAST_FIT_SECONDS)
+        else:
+            ledger = args.output / 'session_budget.json'
+            session = reserve(ledger, args.session_hours * 3600, now)
         if session is None:
             print('The shared budget has no time for another session.', flush=True)
             return
+        if args.finish_last_fit:
+            print(f'Final-fit allowance: {session["reserved_seconds"] / 60:.0f} minutes.', flush=True)
 
         def stop(_number, _frame):
             raise KeyboardInterrupt
@@ -274,6 +306,8 @@ def main():
                                  control_commit=provenance()['commit']), scope)
             if scope.exists():
                 args.seed17_only = read(scope)['seed17_only']
+            if args.finish_last_fit:
+                args.seed17_only = True
             run(args, session['deadline'] - 60)
         finally:
             settle(ledger, session, time.time())

@@ -19,6 +19,9 @@ protocol match the prepared run. It times the GPU before training and stops afte
 five matched seed-17 splits. After a clean session end, it independently
 recomputes primary errors from saved predictions and writes coverage and paired
 summaries for completed matched blocks, including results without split 101.
+If the original ledger is exhausted, `FINISH_LAST_FIT = True` opts into one
+additional hour for the existing final checkpoint after all nine preceding fits
+are checked. The extra time is recorded in `last_fit_budget.json`.
 See the [Compute Engine runbook](../gcp/README.md) to continue on a detached GPU VM.
 
 ## Interim notebook
