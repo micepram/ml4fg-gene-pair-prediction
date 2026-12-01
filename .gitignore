@@ -39,3 +39,8 @@ gpu/runs/
 gpu/results/**/predictions.npz
 gpu/results/**/evaluation_context.npz
 /tmp/
+
+# Final project training products and release downloads.
+final_project/cache/
+final_project/runs/
+final_project/release/

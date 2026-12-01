@@ -1,0 +1,98 @@
+{
+  "completed": 10,
+  "planned": 10,
+  "matched": [
+    [
+      101,
+      17
+    ],
+    [
+      202,
+      17
+    ],
+    [
+      303,
+      17
+    ],
+    [
+      404,
+      17
+    ],
+    [
+      505,
+      17
+    ]
+  ],
+  "fits": [
+    {
+      "split": 101,
+      "seed": 17,
+      "method": "native_sum",
+      "folder": "bounded_native_sum_split101_seed17",
+      "source": "interim"
+    },
+    {
+      "split": 101,
+      "seed": 17,
+      "method": "depmap_attention",
+      "folder": "bounded_depmap_attention_split101_seed17",
+      "source": "interim"
+    },
+    {
+      "split": 202,
+      "seed": 17,
+      "method": "native_sum",
+      "folder": "upstream_native_sum_split202_seed17",
+      "source": "colab_final"
+    },
+    {
+      "split": 202,
+      "seed": 17,
+      "method": "depmap_attention",
+      "folder": "upstream_depmap_attention_split202_seed17",
+      "source": "colab_final"
+    },
+    {
+      "split": 303,
+      "seed": 17,
+      "method": "native_sum",
+      "folder": "upstream_native_sum_split303_seed17",
+      "source": "colab_final"
+    },
+    {
+      "split": 303,
+      "seed": 17,
+      "method": "depmap_attention",
+      "folder": "upstream_depmap_attention_split303_seed17",
+      "source": "colab_final"
+    },
+    {
+      "split": 404,
+      "seed": 17,
+      "method": "native_sum",
+      "folder": "upstream_native_sum_split404_seed17",
+      "source": "colab_final"
+    },
+    {
+      "split": 404,
+      "seed": 17,
+      "method": "depmap_attention",
+      "folder": "upstream_depmap_attention_split404_seed17",
+      "source": "colab_final"
+    },
+    {
+      "split": 505,
+      "seed": 17,
+      "method": "native_sum",
+      "folder": "upstream_native_sum_split505_seed17",
+      "source": "colab_final"
+    },
+    {
+      "split": 505,
+      "seed": 17,
+      "method": "depmap_attention",
+      "folder": "upstream_depmap_attention_split505_seed17",
+      "source": "colab_final"
+    }
+  ]
+}
